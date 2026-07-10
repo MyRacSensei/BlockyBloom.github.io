@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Block Blast Clone</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            background-color: #121214;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            color: #ffffff;
+        }
+
+        #game-container {
+            width: 100%;
+            max-width: 450px;
+            height: 100vh;
+            max-height: 800px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            align-items: center;
+            padding: 20px 10px;
+            position: relative;
+        }
+
+        /* Skor Alanı */
+        #score-board {
+            text-align: center;
+            width: 100%;
+            margin-bottom: 10px;
+        }
+
+        #score-label {
+            font-size: 28px;
+            font-weight: bold;
+            color: #ffffff;
+        }
+
+        #highscore-label {
+            font-size: 16px;
+            color: #8a8a93;
+            margin-top: 5px;
+        }
+
+        /* Oyun Tahtası (Canvas) */
+        #grid-canvas {
+            background-color: rgb(242, 242, 247); /* COLOR_GRID_BG: 0.95 */
+            border-radius: 12px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+            touch-action: none;
+            max-width: 100%;
+        }
+
+        /* Tepsi (Tray) */
+        #tray-layout {
+            width: 100%;
+            height: 140px;
+            background-color: #1e1e24;
+            border-radius: 12px;
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+            padding: 10px;
+            position: relative;
+        }
+
+        .tray-slot {
+            width: 30%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+        }
+
+        /* Sürüklenen Blokların Canvas Yapısı */
+        .block-piece {
+            position: absolute;
+            cursor: grab;
+            touch-action: none;
+            transition: transform 0.1s ease;
+        }
+
+        .block-piece:active {
+            cursor: grabbing;
+            transform: scale(1.05);
+            z-index: 100;
+        }
+
+        /* Oyun Sonu Ekranı */
+        #gameover-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(18, 18, 20, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 200;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s ease;
+            border-radius: 12px;
+        }
+
+        #gameover-overlay.show {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        #gameover-text {
+            font-size: 32px;
+            font-weight: bold;
+            color: rgb(255, 51, 51);
+            text-align: center;
+            line-height: 1.4;
+            cursor: pointer;
+            padding: 20px;
+            background: #2a2a32;
+            border-radius: 8px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+            border: 2px solid rgb(255, 51, 51);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="score-board">
+            <div id="score-label">Skor: 0</div>
+            <div id="highscore-label">En Yüksek Skor: 0</div>
+        </div>
+
+        <canvas id="grid-canvas" width="400" height="400"></canvas>
+
+        <div id="tray-layout">
+            <div class="tray-slot" id="slot-0"></div>
+            <div class="tray-slot" id="slot-1"></div>
+            <div class="tray-slot" id="slot-2"></div>
+        </div>
+
+        <div id="gameover-overlay">
+            <div id="gameover-text">OYUN BİTTİ<br><span style="font-size: 18px; color: #aaa;">Tekrar başlatmak için dokun</span></div>
+        </div>
+    </div>
+
+<script>
+    // --- SABİTLER (bb_constants.py) ---
+    const GRID_SIZE = 8;
+    const TRAY_COUNT = 3;
+    const MINI_CELL = 22; // Tepsideki küçük hücre boyutu
+
+    const COLOR_EMPTY_CELL = "rgba(217, 217, 224, 1)"; // 0.85, 0.85, 0.88
+    const COLOR_GRID_LINE = "rgba(178, 178, 191, 1)";  // 0.7, 0.7, 0.75
+
+    const SHAPE_COLORS = [
+        "rgba(230, 76, 76, 1)",   // kırmızı
+        "rgba(76, 140, 230, 1)",  // mavi
+        "rgba(242, 178, 51, 1)",  // turuncu/sarı
+        "rgba(89, 191, 115, 1)",  // yeşil
+        "rgba(166, 102, 217, 1)", // mor
+        "rgba(242, 115, 166, 1)", // pembe
+        "rgba(76, 204, 204, 1)"   // turkuaz
+    ];
+
+    const SHAPES = {
+        "single":   [[0, 0]],
+        "line2h":   [[0, 0], [0, 1]],
+        "line3h":   [[0, 0], [0, 1], [0, 2]],
+        "line4h":   [[0, 0], [0, 1], [0, 2], [0, 3]],
+        "line2v":   [[0, 0], [1, 0]],
+        "line3v":   [[0, 0], [1, 0], [2, 0]],
+        "line4v":   [[0, 0], [1, 0], [2, 0], [3, 0]],
+        "square2":  [[0, 0], [0, 1], [1, 0], [1, 1]],
+        "L1":       [[0, 0], [1, 0], [2, 0], [2, 1]],
+        "L2":       [[0, 0], [0, 1], [1, 0], [2, 0]],
+        "L3":       [[0, 0], [0, 1], [1, 1], [2, 1]],
+        "L4":       [[0, 1], [1, 1], [2, 0], [2, 1]],
+        "T":        [[0, 0], [0, 1], [0, 2], [1, 1]],
+        "plus":     [[0, 1], [1, 0], [1, 1], [1, 2], [2, 1]],
+        "corner_sm":[[0, 0], [0, 1], [1, 0]],
+    };
+
+    function getRandomShape() {
+        const keys = Object.keys(SHAPES);
+        const randomKey = keys[Math.floor(Math.random() * keys.length)];
+        return { name: randomKey, cells: SHAPES[randomKey] };
+    }
+
+    function getRandomColor() {
+        return SHAPE_COLORS[Math.floor(Math.random() * SHAPE_COLORS.length)];
+    }
+
+    // --- GRID WIDGET MANTIĞI (grid_widget.py) ---
+    const canvas = document.getElementById("grid-canvas");
+    const ctx = canvas.getContext("2d");
+    let cells = Array(GRID_SIZE).fill(null).map(() => Array(GRID_SIZE).fill(null));
+
+    function getCellSize() {
+        return canvas.width / GRID_SIZE;
+    }
+
+    function drawGrid() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const cs = getCellSize();
+
+        // Hücreleri Çiz
+        for (let r = 0; r < GRID_SIZE; r++) {
+            for (let c = 0; c < GRID_SIZE; c++) {
+                ctx.fillStyle = cells[r][c] ? cells[r][c] : COLOR_EMPTY_CELL;
+                ctx.fillRect(c * cs + 2, r * cs + 2, cs - 4, cs - 4);
+            }
+        }
+
+        // Çizgileri Çiz
+        ctx.strokeStyle = COLOR_GRID_LINE;
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= GRID_SIZE; i++) {
+            ctx.beginPath();
+            ctx.moveTo(0, i * cs);
+            ctx.lineTo(canvas.width, i * cs);
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.moveTo(i * cs, 0);
+            ctx.lineTo(i * cs, canvas.height);
+            ctx.stroke();
+        }
+    }
+
+    function canPlace(shapeCells, baseRow, baseCol) {
+        for (let [dr, dc] of shapeCells) {
+            let r = baseRow + dr;
+            let c = baseCol + dc;
+            if (r < 0 || r >= GRID_SIZE || c < 0 || c >= GRID_SIZE) return false;
+            if (cells[r][c] !== null) return false;
+        }
+        return true;
+    }
+
+    function placeShape(shapeCells, baseRow, baseCol, color) {
+        for (let [dr, dc] of shapeCells) {
+            cells[baseRow + dr][baseCol + dc] = color;
+        }
+        drawGrid();
+    }
+
+    function findFullLines() {
+        let fullRows = [];
+        let fullCols = [];
+
+        for (let r = 0; r < GRID_SIZE; r++) {
+            if (cells[r].every(cell => cell !== null)) fullRows.push(r);
+        }
+        for (let c = 0; c < GRID_SIZE; c++) {
+            let isFull = true;
+            for (let r = 0; r < GRID_SIZE; r++) {
+                if (cells[r][c] === null) { isFull = false; break; }
+            }
+            if (isFull) fullCols.push(c);
+        }
+        return { fullRows, fullCols };
+    }
+
+    function clearLines(fullRows, fullCols) {
+        fullRows.forEach(r => {
+            for (let c = 0; c < GRID_SIZE; c++) cells[r][c] = null;
+        });
+        fullCols.forEach(c => {
+            for (let r = 0; r < GRID_SIZE; r++) cells[r][c] = null;
+        });
+        drawGrid();
+    }
+
+    function anyPlacementPossible(shapeCells) {
+        for (let r = 0; r < GRID_SIZE; r++) {
+            for (let c = 0; c < GRID_SIZE; c++) {
+                if (canPlace(shapeCells, r, c)) return true;
+            }
+        }
+        return false;
+    }
+
+    // --- OYUN YÖNETİMİ VE SÜRÜKLE BIRAK (main.py & block_piece.py) ---
+    let score = 0;
+    let highScore = localStorage.getItem("bb_highscore") || 0;
+    let gameOver = false;
+    let trayPieces = [null, null, null];
+
+    const scoreLabel = document.getElementById("score-label");
+    const highScoreLabel = document.getElementById("highscore-label");
+    const gameoverOverlay = document.getElementById("gameover-overlay");
+    const gameoverText = document.getElementById("gameover-text");
+
+    highScoreLabel.innerText = "En Yüksek Skor: " + highScore;
+
+    function createTrayPiece(slotIndex) {
+        const slot = document.getElementById(`slot-${slotIndex}`);
+        slot.innerHTML = "";
+
+        const shape = getRandomShape();
+        const color = getRandomColor();
+
+        // Blok için dinamik lokal canvas oluşturuyoruz (BlockPiece simülasyonu)
+        const pieceCanvas = document.createElement("canvas");
+        pieceCanvas.classList.add("block-piece");
+        
+        const maxR = Math.max(...shape.cells.map(([r, _]) => r));
+        const maxC = Math.max(...shape.cells.map(([_, c]) => c));
+        
+        pieceCanvas.width = (maxC + 1) * MINI_CELL;
+        pieceCanvas.height = (maxR + 1) * MINI_CELL;
+        
+        const pCtx = pieceCanvas.getContext("2d");
+        pCtx.fillStyle = color;
+        shape.cells.forEach(([dr, dc]) => {
+            pCtx.fillRect(dc * MINI_CELL + 1, dr * MINI_CELL + 1, MINI_CELL - 2, MINI_CELL - 2);
+        });
+
+        slot.appendChild(pieceCanvas);
+
+        const pieceData = {
+            element: pieceCanvas,
+            shapeCells: shape.cells,
+            color: color,
+            used: false,
+            slotIndex: slotIndex
+        };
+
+        trayPieces[slotIndex] = pieceData;
+        initDragAndDrop(pieceData);
+    }
+
+    function refillTrayIfNeeded() {
+        if (trayPieces.every(p => p === null || p.used)) {
+            for (let i = 0; i < TRAY_COUNT; i++) {
+                createTrayPiece(i);
+            }
+        }
+    }
+
+    function initDragAndDrop(piece) {
+        let el = piece.element;
+        let startX = 0, startY = 0;
+        let originalLeft = el.offsetLeft;
+        let originalTop = el.offsetTop;
+        let isDragging = false;
+
+        // Masaüstü ve Mobil Olay Dinleyicileri
+        el.addEventListener("mousedown", dragStart);
+        el.addEventListener("touchstart", dragStart, { passive: false });
+
+        function dragStart(e) {
+            if (gameOver || piece.used) return;
+            isDragging = true;
+            
+            // Orijinal boyutları koru ve sürükleme esnasında koordinatları ölçekle (Kivy'deki gibi büyütme efekti)
+            const cs = getCellSize();
+            el.style.width = (el.width / MINI_CELL) * cs + "px";
+            el.style.height = (el.height / MINI_CELL) * cs + "px";
+
+            let clientX = e.type === "touchstart" ? e.touches[0].clientX : e.clientX;
+            let clientY = e.type === "touchstart" ? e.touches[0].clientY : e.clientY;
+
+            let rect = el.getBoundingClientRect();
+            // Dokunulan nokta ile parça sol-üst köşesi arasındaki Kivy offset mantığı
+            startX = clientX - rect.left;
+            startY = clientY - rect.top;
+
+            el.style.position = "fixed";
+            moveAt(clientX, clientY);
+
+            document.addEventListener("mousemove", dragMove);
+            document.addEventListener("touchmove", dragMove, { passive: false });
+            document.addEventListener("mouseup", dragEnd);
+            document.addEventListener("touchend", dragEnd);
+        }
+
+        function moveAt(clientX, clientY) {
+            el.style.left = (clientX - startX) + "px";
+            el.style.top = (clientY - startY) + "px";
+        }
+
+        function dragMove(e) {
+            if (!isDragging) return;
+            if (e.cancelable) e.preventDefault();
+
+            let clientX = e.type === "touchmove" ? e.touches[0].clientX : e.clientX;
+            let clientY = e.type === "touchmove" ? e.touches[0].clientY : e.clientY;
+            moveAt(clientX, clientY);
+        }
+
+        function dragEnd() {
+            isDragging = false;
+            document.removeEventListener("mousemove", dragMove);
+            document.removeEventListener("touchmove", dragMove);
+            document.removeEventListener("mouseup", dragEnd);
+            document.removeEventListener("touchend", dragEnd);
+
+            // Bırakılan yerin Grid üzerindeki hücresini hesapla (pixel_to_cell)
+            let rect = el.getBoundingClientRect();
+            let gridRect = canvas.getBoundingClientRect();
+            let cs = getCellSize();
+
+            // Parçanın (0,0) hücresinin merkez noktasının koordinatları
+            let checkX = rect.left + (cs / 2);
+            let checkY = rect.top + (cs / 2);
+
+            let placed = false;
+
+            if (checkX >= gridRect.left && checkX <= gridRect.right && checkY >= gridRect.top && checkY <= gridRect.bottom) {
+                let col = Math.floor((checkX - gridRect.left) / cs);
+                let row = Math.floor((checkY - gridRect.top) / cs);
+
+                if (canPlace(piece.shapeCells, row, col)) {
+                    placeShape(piece.shapeCells, row, col, piece.color);
+                    piece.used = true;
+                    el.remove();
+                    placed = true;
+                    afterPlace();
+                }
+            }
+
+            if (!placed) {
+                // Geçersiz yerleşim: Tepsideki orijinal konumuna ve boyutuna geri döndür (Kivy do_layout)
+                el.style.position = "absolute";
+                el.style.left = "";
+                el.style.top = "";
+                el.style.width = "";
+                el.style.height = "";
+            }
+        }
+    }
+
+    function afterPlace() {
+        let { fullRows, fullCols } = findFullLines();
+        let cleared = fullRows.length + fullCols.length;
+
+        if (cleared > 0) {
+            clearLines(fullRows, fullCols);
+            let gained = cleared * 10 + Math.max(0, cleared - 1) * 5;
+            score += gained;
+            scoreLabel.innerText = "Skor: " + score;
+
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem("bb_highscore", highScore);
+                highScoreLabel.innerText = "En Yüksek Skor: " + highScore;
+            }
+        }
+
+        refillTrayIfNeeded();
+        checkGameOver();
+    }
+
+    function checkGameOver() {
+        let remaining = trayPieces.filter(p => p !== null && !p.used);
+        let canContinue = remaining.some(p => anyPlacementPossible(p.shapeCells));
+
+        if (!canContinue && remaining.length > 0) {
+            gameOver = true;
+            gameoverOverlay.classList.add("show");
+        }
+    }
+
+    function resetGame() {
+        score = 0;
+        scoreLabel.innerText = "Skor: 0";
+        gameOver = false;
+        gameoverOverlay.classList.remove("show");
+        cells = Array(GRID_SIZE).fill(null).map(() => Array(GRID_SIZE).fill(null));
+        drawGrid();
+        
+        for (let i = 0; i < TRAY_COUNT; i++) {
+            createTrayPiece(i);
+        }
+    }
+
+    gameoverText.addEventListener("click", resetGame);
+
+    // İlk Çalıştırma Başlangıcı
+    drawGrid();
+    for (let i = 0; i < TRAY_COUNT; i++) {
+        createTrayPiece(i);
+    }
+</script>
+</body>
+</html>
